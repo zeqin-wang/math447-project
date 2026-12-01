@@ -1,0 +1,35 @@
+{
+  "dataset": "CIFAR-100 | people vs. large carnivores",
+  "class_names": [
+    "Large carnivores",
+    "People"
+  ],
+  "archive_md5": "eb9058c3a382ffc7106e4002c42a8d85",
+  "archive_url": "https://cave.cs.toronto.edu/kriz/cifar-100-python.tar.gz",
+  "split_seed": 447,
+  "encoder": "ResNet18_Weights.IMAGENET1K_V1",
+  "encoder_size": 112,
+  "encoder_seconds": 86.59867970796768,
+  "encoder_threads": 4,
+  "cross_split_exact_image_hashes_before_filtering": {
+    "train_validation": 1,
+    "train_test": 1,
+    "validation_test": 1
+  },
+  "cross_split_exact_image_hashes_after_filtering": {
+    "train_validation": 0,
+    "train_test": 0,
+    "validation_test": 0
+  },
+  "removed_exact_duplicates": {
+    "train": 2,
+    "validation": 1,
+    "test": 0
+  },
+  "repeated_rows_within_official_test": 1,
+  "split_counts": {
+    "train": 3998,
+    "validation": 999,
+    "test": 1000
+  }
+}
