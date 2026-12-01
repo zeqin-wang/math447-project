@@ -47,7 +47,8 @@ models/
     run.py                   tune and evaluate
   nearest-neighbor/
     knn.py
-    run.py
+    run.py                   also saves the plots
+    plots/
   neural-network/
     neural.py
     run.py
@@ -71,7 +72,8 @@ python models/logistic-regression/run.py --validation-only
 python models/neural-network/run.py --validation-only
 ```
 
-Results go to `results/<model>/`. Once the group has finalized its settings, run the
+Results go to `results/<model>/`, and the kNN plots go to
+`models/nearest-neighbor/plots/`. Once the group has finalized its settings, run the
 same commands without `--validation-only` to evaluate on the test set. Selected
 settings are saved before the test labels are read.
 

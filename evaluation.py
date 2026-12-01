@@ -135,3 +135,4 @@ def main(name, fit, grid):
                         help="stop before reading the held-out test labels")
     args = parser.parse_args()
     run(name, fit, grid, args.data_dir, args.out_dir, args.threads, args.validation_only)
+    return args
