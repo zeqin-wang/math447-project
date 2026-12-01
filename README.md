@@ -12,9 +12,9 @@ and compared on held-out images.
 
 | Model | File | Implementation |
 | --- | --- | --- |
-| k-nearest neighbors | `models/nearest_neighbor.py` | NumPy |
-| Logistic regression | `models/logistic_regression.py` | scikit-learn |
-| Neural network | `models/neural_network.py` | PyTorch |
+| k-nearest neighbors | `models/nearest-neighbor/knn.py` | NumPy |
+| Logistic regression | `models/logistic-regression/regression.py` | scikit-learn |
+| Neural network | `models/neural-network/neural.py` | PyTorch |
 
 ## Dataset
 
@@ -30,9 +30,9 @@ download is needed. Exact duplicate images across splits were removed.
 
 | Split | Rows | Files in `data/cifar100/` |
 | --- | --- | --- |
-| Train | 3,998 | `embedding_train.npz` |
-| Validation | 999 | `embedding_validation.npz` |
-| Test | 1,000 | `embedding_test.npz`, `test_labels.npz` |
+| Train | 3,998 | `embedding-train.npz` |
+| Validation | 999 | `embedding-validation.npz` |
+| Test | 1,000 | `embedding-test.npz`, `test-labels.npz` |
 
 `splits.csv` lists the split, label and original class of every image.
 `metadata.json` records how the features were prepared.
@@ -41,11 +41,17 @@ download is needed. Exact duplicate images across splits were removed.
 
 ```
 data/cifar100/               features, labels and split information
-models/                      one file per model
+models/
+  logistic-regression/
+    regression.py            model
+    run.py                   tune and evaluate
+  nearest-neighbor/
+    knn.py
+    run.py
+  neural-network/
+    neural.py
+    run.py
 evaluation.py                shared loading, tuning and scoring code
-run_nearest_neighbor.py      one run file per model
-run_logistic_regression.py
-run_neural_network.py
 requirements-lock.txt        Python dependencies
 ```
 
@@ -60,9 +66,9 @@ python -m pip install -r requirements-lock.txt
 Tune each model on the validation set:
 
 ```sh
-python run_nearest_neighbor.py --validation-only
-python run_logistic_regression.py --validation-only
-python run_neural_network.py --validation-only
+python models/nearest-neighbor/run.py --validation-only
+python models/logistic-regression/run.py --validation-only
+python models/neural-network/run.py --validation-only
 ```
 
 Results go to `results/<model>/`. Once the group has finalized its settings, run the

@@ -1,4 +1,4 @@
-"""Shared pipeline used by every run_*.py file.
+"""Shared pipeline used by every models/*/run.py file.
 
 Tune on validation, record the decisions, then evaluate on the held-out test set.
 """
@@ -25,7 +25,7 @@ def best_config(validation_scores):
 
 
 def load_split(data, kind, split):
-    with np.load(data / f"{kind}_{split}.npz", allow_pickle=False) as payload:
+    with np.load(data / f"{kind}-{split}.npz", allow_pickle=False) as payload:
         x = np.ascontiguousarray(payload["X"], dtype=np.float32)
         ids = payload["ids"]
         if x.ndim != 2 or not all(x.shape) or not np.isfinite(x).all():
@@ -90,7 +90,7 @@ def run(name, fit, grid, data, out, threads, validation_only):
         if validation_only:
             return
 
-        with np.load(data / "test_labels.npz", allow_pickle=False) as labels:
+        with np.load(data / "test-labels.npz", allow_pickle=False) as labels:
             y, ids, fine = labels["y"], labels["ids"], labels["fine"]
         if (y.ndim != 1 or ids.shape != y.shape or fine.shape != y.shape
                 or len(np.unique(ids)) != len(ids) or not np.array_equal(np.unique(y), [0, 1])):
@@ -115,10 +115,10 @@ def run(name, fit, grid, data, out, threads, validation_only):
             for image_id, subtype, actual, estimate in zip(ids, fine, y, pred):
                 predictions.append((row["seed"], image_id, subtype, actual, estimate))
         metrics = ("train_bacc", "val_bacc", "test_bacc", "accuracy", "fit_seconds", "predict_ms")
-        dump(out / "test_runs.json", rows)
+        dump(out / "test-runs.json", rows)
         dump(out / "summary.json", {m: describe([row[m] for row in rows]) for m in metrics})
         if histories:
-            dump(out / "learning_curves.json", histories)
+            dump(out / "learning-curves.json", histories)
         with (out / "predictions.csv").open("w", newline="") as stream:
             writer = csv.writer(stream)
             writer.writerow(("seed", "image_id", "fine_label", "label", "predict"))
