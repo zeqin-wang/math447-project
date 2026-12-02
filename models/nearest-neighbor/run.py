@@ -4,19 +4,20 @@ import sys
 from pathlib import Path
 
 import matplotlib
-matplotlib.use("Agg")  # Save figures to files without opening a window.
+# Save figures to files without opening a window
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.spatial import Voronoi, voronoi_plot_2d
 from sklearn.decomposition import PCA
 
-# Let Python find evaluation.py in the repository root.
+# Let Python find evaluation.py in the repository root
 sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 from evaluation import load_split, main
 from knn import NearestNeighbor, fit
 
-# Odd k only, so a two-class vote cannot tie. The large values show underfitting.
+# Try odd values of k only so a vote cannot tie, with large values to show underfitting
 GRID = [{"k": k} for k in (1, 3, 5, 7, 9, 11, 15, 21, 31, 51, 75, 101, 151, 251,
                            501, 1001, 2001, 3001, 3997)]
 
@@ -31,15 +32,15 @@ PLOT_DIR = Path(__file__).resolve().parent / "plots"
 def plot_error(out, best_k):
     """Training error and estimated true error for every k in the grid."""
     rows = json.loads((out / "validation.json").read_text())
-    # kNN is deterministic, so all seeds agree and one row per k is enough.
+    # Keep one row per k, since kNN is deterministic and all seeds agree
     by_k = {row["config"]["k"]: row for row in rows}
     ks = sorted(by_k)
     train = [1 - by_k[k]["train_bacc"] for k in ks]
-    # The true error needs the unknown distribution, so validation data estimates it.
+    # Estimate the true error with the validation error, since the true error needs the unknown distribution
     val = [1 - by_k[k]["val_bacc"] for k in ks]
     best = val[ks.index(best_k)]
 
-    # The right panel zooms in, since the largest k dominate the full scale.
+    # Draw the full range on the left and a zoom on the right, since the largest k dominate the scale
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     for ax in axes:
         ax.plot(ks, val, color=BLUE, marker="o", lw=2, label="Validation error (estimates true error)")
@@ -79,7 +80,7 @@ def plot_voronoi(data, best_k):
     x, y, _ = load_split(data, "embedding", "train")
     pca = PCA(n_components=2).fit(x)
     share = pca.explained_variance_ratio_.sum()
-    # The same number of points from each class, so that the cells stay readable.
+    # Randomly pick the same number of points from each class so the cells stay readable
     rng = np.random.default_rng(447)
     rows = np.concatenate([rng.choice(np.flatnonzero(y == c), VORONOI_POINTS // 2, replace=False)
                            for c in (0, 1)])
@@ -88,7 +89,7 @@ def plot_voronoi(data, best_k):
     low, high = points.min(axis=0), points.max(axis=0)
     pad = 0.1 * (high - low)
     xlim, ylim = zip(low - pad, high + pad)
-    # Label every pixel with its set of k nearest points and its majority vote.
+    # Label every pixel with its set of k nearest points and its majority vote
     size = 700
     gx, gy = np.meshgrid(np.linspace(*xlim, size), np.linspace(*ylim, size))
     pixels = np.column_stack([gx.ravel(), gy.ravel()])
@@ -102,9 +103,10 @@ def plot_voronoi(data, best_k):
                             line_colors=GRAY, line_width=1.2)
             for lines in ax.collections:
                 if hasattr(lines, "get_segments"):
-                    lines.set_linestyle("solid")  # SciPy dashes the unbounded borders.
+                    # Redraw the unbounded borders as solid lines, since SciPy dashes them
+                    lines.set_linestyle("solid")
         else:
-            # A cell border is where the set of k nearest points changes.
+            # Mark a cell border wherever the set of k nearest points changes
             ids = np.unique(sets, axis=0, return_inverse=True)[1].reshape(size, size)
             border = np.zeros((size, size), dtype=bool)
             border[:, 1:] |= ids[:, 1:] != ids[:, :-1]
@@ -114,7 +116,7 @@ def plot_voronoi(data, best_k):
             mask = labels == c
             ax.scatter(*points[mask].T, s=55, color=COLORS[c], marker=MARKERS[c],
                        edgecolor="white", linewidth=1.2, label=NAMES[c], zorder=3)
-        # Equal axes keep the borders perpendicular to the lines between points.
+        # Use equal axes so the borders stay perpendicular to the lines between points
         ax.set(xlim=xlim, ylim=ylim, aspect="equal", title=title,
                xlabel="Principal component 1", ylabel="Principal component 2")
 
@@ -130,6 +132,7 @@ def plot_voronoi(data, best_k):
 
 
 if __name__ == "__main__":
+    # Tune and evaluate, then plot the error curve and the Voronoi regions for the selected k
     args = main("nearest-neighbor", fit, GRID)
     best_k = json.loads((args.out_dir / "selected.json").read_text())["k"]
     PLOT_DIR.mkdir(exist_ok=True)
