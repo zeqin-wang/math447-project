@@ -44,7 +44,8 @@ data/cifar100/               features, labels and split information
 models/
   logistic-regression/
     regression.py            model
-    run.py                   tune and evaluate
+    run.py                   tune and evaluate the L2 baseline
+    run_comparison.py        compare L1 and L2 regularization
   nearest-neighbor/
     knn.py
     run.py                   also saves the plots
@@ -77,17 +78,30 @@ Results go to `results/<model>/`, and the kNN plots go to
 same commands without `--validation-only` to evaluate on the test set. Selected
 settings are saved before the test labels are read.
 
-Each setting is run with three random seeds. kNN and logistic regression are
+The shared evaluation runs each setting with three random seeds. kNN and logistic regression are
 deterministic, so their accuracy is the same for every seed.
+
+### Logistic regression comparison
+
+Run the L1 and L2 comparison from the repository root:
+
+```sh
+python models/logistic-regression/run_comparison.py
+```
+
+This experiment uses the same splits, the liblinear solver and seed 17. It selects
+C separately for each penalty using validation balanced accuracy. On the 1,000
+test images, L1 classified 989 correctly with 111 nonzero feature weights. L2
+classified 984 correctly with all 512 weights nonzero. The script prints both
+results and regenerates the validation plot. Add `--validation-only` to generate
+the plot without evaluating the test set.
+
+[Analysis](models/logistic-regression/comparison.md) ·
+[Validation plot](models/logistic-regression/regularization.png) ·
+[Word report](models/logistic-regression/logistic-report.docx)
 
 ## Deliverables
 
 - Written report (less than 20 pages), with commented code at the end
 - 15-minute presentation
 - Working program that we can demonstrate and explain
-
-Due Friday, December 4, 2026 on Gradescope.
-
-## Group Members
-
-To be added.
