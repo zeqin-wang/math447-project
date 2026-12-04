@@ -1,6 +1,6 @@
-"""Extra kNN plots: confusion matrix, runtime scaling, learning curve and dimension effects."""
+"""Draw the k-NN figures from the results of run.py."""
+import csv
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -9,50 +9,113 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.metrics import balanced_accuracy_score, confusion_matrix
-from threadpoolctl import threadpool_limits
+from scipy.spatial import Voronoi, voronoi_plot_2d
+from sklearn.decomposition import PCA
 
-# Let Python find evaluation.py in the repository root
-sys.path.append(str(Path(__file__).resolve().parents[2]))
-
-from evaluation import DATA_DIR, load_split
 from knn import NearestNeighbor
-from run import BLUE, GRAY, INK, NAMES, ORANGE, PLOT_DIR
+from run import RESULT_DIR, balanced_accuracy, load
 
+PLOT_DIR = Path(__file__).resolve().parent / "plots"
+NAMES = ("Large carnivores", "People")
+BLUE, ORANGE, INK, GRAY = "#2a78d6", "#eb6834", "#0b0b0b", "#52514e"
+COLORS, MARKERS = (BLUE, ORANGE), ("o", "s")
 SEED = 447
-THREADS = 4
-RESULT_DIR = Path(__file__).resolve().parents[2] / "results" / "nearest-neighbor"
 
 
-def style(ax, xlabel, ylabel):
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
+def style(ax, xlabel, ylabel, title):
+    ax.set(xlabel=xlabel, ylabel=ylabel, title=title)
     ax.grid(color="#e1e0d9", lw=0.8)
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
 
 
-def seconds(job, repeats=5):
-    """Median wall-clock time of job() over a few repeats."""
-    # Run once first to warm up the caches and the thread pool
-    job()
-    times = []
-    for _ in range(repeats):
-        start = time.perf_counter()
-        job()
-        times.append(time.perf_counter() - start)
-    return float(np.median(times))
+def log_ticks(ax, values):
+    # Label the log-scale axis with the exact values that were measured
+    ax.set_xscale("log")
+    ax.set_xticks(values)
+    ax.xaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
+    ax.xaxis.set_minor_formatter(lambda v, _: "")
 
 
-def plot_confusion(data, best_k):
-    """Test-set confusion matrix of the selected model."""
-    # Predict the test set with the selected k, and count each type of mistake
-    x, y, _ = load_split(data, "embedding", "train")
-    tx, ids = load_split(data, "embedding", "test")
-    with np.load(data / "test-labels.npz", allow_pickle=False) as labels:
-        ty = labels["y"]
-    pred = NearestNeighbor(best_k).fit(x, y).predict(tx)
-    matrix = confusion_matrix(ty, pred, labels=[0, 1])
+def save(fig, name):
+    fig.tight_layout()
+    fig.savefig(PLOT_DIR / name, dpi=200)
+    plt.close(fig)
+
+
+def plot_error(best_k):
+    # Read the training and validation error of every k from run.py
+    rows = json.loads((RESULT_DIR / "validation.json").read_text())
+    ks = [row["k"] for row in rows]
+    train = [row["train_error"] for row in rows]
+    val = [row["val_error"] for row in rows]
+
+    # Draw the full range on the left and a zoom on the small k on the right, since the largest k dominate the scale
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
+    for ax, title in zip(axes, ("All k", "Zoom: k up to 251")):
+        ax.plot(ks, val, color=BLUE, marker="o", lw=2, label="Validation error (estimates true error)")
+        ax.plot(ks, train, color=ORANGE, marker="s", lw=2, label="Training error")
+        ax.axvline(best_k, color=GRAY, lw=1, ls=":")
+        ax.set_xscale("log")
+        ax.xaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
+        ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+        style(ax, "k (log scale)", "Error (1 - balanced accuracy)", title)
+    small = [i for i, k in enumerate(ks) if k <= 251]
+    axes[1].set_xlim(0.9, 260)
+    axes[1].set_ylim(-0.002, 1.25 * max(max(val[i], train[i]) for i in small))
+    axes[1].annotate(f"lowest: k = {best_k}, {val[ks.index(best_k)]:.1%}", (best_k, val[ks.index(best_k)]),
+                     xytext=(8, -18), textcoords="offset points", color=INK)
+    axes[0].legend(frameon=False)
+    save(fig, "error-vs-k.png")
+
+
+def plot_voronoi(best_k):
+    # Project the training set onto 2 dimensions, and pick 20 random points from each class
+    x, y, _ = load("train")
+    pca = PCA(n_components=2).fit(x)
+    rng = np.random.default_rng(SEED)
+    rows = np.concatenate([rng.choice(np.flatnonzero(y == c), 20, replace=False) for c in (0, 1)])
+    points, labels = pca.transform(x[rows]), y[rows]
+
+    # Build a grid of pixels covering the points, with some padding around the edges
+    low, high = points.min(axis=0), points.max(axis=0)
+    pad = 0.1 * (high - low)
+    size = 300
+    gx, gy = np.meshgrid(np.linspace(low[0] - pad[0], high[0] + pad[0], size),
+                         np.linspace(low[1] - pad[1], high[1] + pad[1], size))
+    pixels = np.column_stack([gx.ravel(), gy.ravel()])
+
+    # For k = 1 and the chosen k, shade every pixel by the class that k-NN gives it
+    fig, axes = plt.subplots(1, 2, figsize=(13, 6.2))
+    for ax, k in zip(axes, (1, best_k)):
+        vote = NearestNeighbor(k).training(points, labels).classify(pixels).reshape(size, size)
+        ax.contourf(gx, gy, vote, levels=[-0.5, 0.5, 1.5], colors=COLORS, alpha=0.18)
+
+        # If k is 1, then draw the Voronoi cells, since each cell takes the label of the point inside it
+        if k == 1:
+            voronoi_plot_2d(Voronoi(points), ax=ax, show_points=False, show_vertices=False,
+                            line_colors=GRAY, line_width=1.2)
+        for c in (0, 1):
+            ax.scatter(*points[labels == c].T, s=55, color=COLORS[c], marker=MARKERS[c],
+                       edgecolor="white", linewidth=1.2, label=NAMES[c], zorder=3)
+        ax.set(xlim=(gx.min(), gx.max()), ylim=(gy.min(), gy.max()), aspect="equal",
+               xlabel="Principal component 1", ylabel="Principal component 2",
+               title="Voronoi tessellation (k = 1)" if k == 1 else f"Decision regions (k = {k})")
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=2, frameon=False)
+    fig.suptitle("40 training points in 2D (PCA). Shading is the majority vote.")
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(PLOT_DIR / "voronoi.png", dpi=200)
+    plt.close(fig)
+
+
+def plot_confusion():
+    # Count each pair of true/predicted labels from the test predictions saved by run.py
+    summary = json.loads((RESULT_DIR / "summary.json").read_text())
+    with (RESULT_DIR / "predictions.csv").open() as stream:
+        pairs = [(int(row["label"]), int(row["predicted"])) for row in csv.DictReader(stream)]
+    matrix = np.zeros((2, 2), dtype=int)
+    for true, predicted in pairs:
+        matrix[true, predicted] += 1
     share = matrix / matrix.sum(axis=1, keepdims=True)
 
     # Draw the matrix with each cell's count and its share of the true class
@@ -63,167 +126,141 @@ def plot_confusion(data, best_k):
             ax.text(j, i, f"{matrix[i, j]}\n({share[i, j]:.1%})", ha="center", va="center",
                     color="white" if share[i, j] > 0.5 else INK, fontsize=12)
     ax.set(xticks=(0, 1), yticks=(0, 1), xticklabels=NAMES, yticklabels=NAMES,
-           xlabel="Predicted class", ylabel="True class")
-    ax.set_title(f"Test confusion matrix (k = {best_k}, "
-                 f"accuracy {np.mean(pred == ty):.1%})")
-    fig.tight_layout()
-    fig.savefig(PLOT_DIR / "confusion-matrix.png", dpi=200)
-    plt.close(fig)
+           xlabel="Predicted class", ylabel="True class",
+           title=f"Test confusion matrix (k = {summary['k']}, accuracy {summary['test_accuracy']:.1%})")
+    save(fig, "confusion-matrix.png")
     return matrix.tolist()
 
 
-def plot_runtime(data, best_k):
-    """Prediction time as the training size n and the dimension d grow."""
-    x, y, _ = load_split(data, "embedding", "train")
-    queries, _ = load_split(data, "embedding", "test")
-    m = len(queries)
+def plot_runtime(best_k):
+    x, y, _ = load("train")
+    queries = load("test")[0][:100]
 
-    def measure(xs, ys, qs):
-        # Time the distance matrix, the selection of k neighbors, and the whole prediction separately
-        model = NearestNeighbor(best_k).fit(xs, ys)
-        dist = model.squared_distances(qs)
-        t_dist = seconds(lambda: model.squared_distances(qs))
-        t_pick = seconds(lambda: np.argpartition(dist, best_k - 1, axis=1)[:, :best_k])
-        t_all = seconds(lambda: model.predict(qs))
-        return t_dist, t_pick, t_all
+    def measure(x_train, y_train, points):
+        # Time the whole classification, and the sorting step on its own, for the same points
+        model = NearestNeighbor(best_k).training(x_train, y_train)
+        start = time.perf_counter()
+        model.classify(points)
+        total = time.perf_counter() - start
+        distances = np.random.default_rng(SEED).random((len(points), len(x_train)))
+        start = time.perf_counter()
+        for row in distances:
+            np.argsort(row, kind="stable")
+        return total, time.perf_counter() - start
 
-    results = {}
-    with threadpool_limits(limits=THREADS):
-        # Stretch n by repeating the training rows, since the running time does not depend on the values
-        ns = [500, 1000, 2000, 4000, 8000, 16000, 32000]
-        by_n = []
-        for n in ns:
-            rows = np.arange(n) % len(x)
-            by_n.append(measure(x[rows], y[rows], queries))
-        ds = [32, 64, 128, 256, 512]
-        by_d = [measure(x[:, :d], y, queries[:, :d]) for d in ds]
-    results["n"] = dict(m=m, k=best_k, values=ns, dist=[r[0] for r in by_n],
-                        select=[r[1] for r in by_n], total=[r[2] for r in by_n])
-    results["d"] = dict(m=m, k=best_k, n=len(x), values=ds, dist=[r[0] for r in by_d],
-                        select=[r[1] for r in by_d], total=[r[2] for r in by_d])
+    # Grow the training size m by repeating training rows, since the running time does not depend on the values
+    ms = [500, 1000, 2000, 4000, 8000, 16000, 32000]
+    by_m = [measure(x[np.arange(m) % len(x)], y[np.arange(m) % len(x)], queries) for m in ms]
 
-    # Plot the times against n on the left and against d on the right
+    # Grow the dimension d by keeping the first d features
+    ds = [32, 64, 128, 256, 512]
+    by_d = [measure(x[:, :d], y, queries[:, :d]) for d in ds]
+
+    # Plot the time per point against m on the left and against d on the right
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
-    for ax, key, xs, label in ((axes[0], "n", ns, "Training rows n (log scale)"),
-                               (axes[1], "d", ds, "Feature dimension d (log scale)")):
-        r = results[key]
-        ax.plot(xs, np.array(r["total"]) * 1000, color=BLUE, marker="o", lw=2, label="Total predict")
-        ax.plot(xs, np.array(r["dist"]) * 1000, color=ORANGE, marker="s", lw=2, label="Distance matrix")
-        ax.plot(xs, np.array(r["select"]) * 1000, color=GRAY, marker="^", lw=2, label="Pick k smallest")
-        # Draw what linear growth would look like, starting from the first total
-        guide = r["total"][0] * 1000 * np.array(xs) / xs[0]
-        ax.plot(xs, guide, color=INK, lw=1, ls=":", label="Linear growth (reference)")
-        ax.set_xscale("log")
+    for ax, values, times, xlabel, title in (
+            (axes[0], ms, by_m, "Training examples m (log scale)", "Grows with m (d = 512)"),
+            (axes[1], ds, by_d, "Feature dimension d (log scale)", f"Grows with d (m = {len(x):,})")):
+        total, sort = (np.array(t) * 1000 / len(queries) for t in zip(*times))
+        ax.plot(values, total, color=BLUE, marker="o", lw=2, label="Whole hypothesis (distances + sort + vote)")
+        ax.plot(values, sort, color=ORANGE, marker="s", lw=2, label="Sorting the distances only")
+        ax.plot(values, total[0] * np.array(values) / values[0], color=INK, lw=1, ls=":",
+                label="Linear growth (reference)")
         ax.set_yscale("log")
-        ax.set_xticks(xs)
-        ax.xaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
-        ax.xaxis.set_minor_formatter(lambda v, _: "")
-        style(ax, label, "Time for 1,000 test queries (ms, log scale)")
-    axes[0].set_title("Grows with n (d = 512)")
-    axes[1].set_title(f"Grows with d (n = {len(x):,})")
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=4, frameon=False)
-    fig.suptitle(f"Brute-force kNN prediction time for {m:,} queries, k = {best_k}", y=0.98)
-    fig.tight_layout(rect=(0, 0.07, 1, 0.97))
+        log_ticks(ax, values)
+        style(ax, xlabel, "Time per new point (ms, log scale)", title)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=3, frameon=False)
+    fig.suptitle(f"Time to classify one new point with k = {best_k} (average over {len(queries)} test points)")
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
     fig.savefig(PLOT_DIR / "runtime-scaling.png", dpi=200)
     plt.close(fig)
-    return results
+    return {"m": dict(values=ms, total_seconds=[t[0] for t in by_m], sort_seconds=[t[1] for t in by_m]),
+            "d": dict(values=ds, total_seconds=[t[0] for t in by_d], sort_seconds=[t[1] for t in by_d]),
+            "points": len(queries)}
 
 
-def plot_learning_curve(data):
-    """Validation error as the training set grows, for a few values of k."""
-    x, y, _ = load_split(data, "embedding", "train")
-    vx, vy, _ = load_split(data, "embedding", "validation")
+def plot_learning_curve():
+    x, y, _ = load("train")
+    x_val, y_val, _ = load("validation")
     rng = np.random.default_rng(SEED)
-    # Train on random subsets of increasing size and score each one on the validation set
+
+    # For each training size, train on 5 random subsets and record the average validation error of each k
     sizes = [50, 100, 200, 400, 800, 1600, len(x)]
     ks = {1: BLUE, 3: ORANGE, 15: GRAY}
-    repeats = 10
     curves = {k: [] for k in ks}
-    for n in sizes:
+    for m in sizes:
         errors = {k: [] for k in ks}
-        # Average over random subsamples, except for the full training set where repeating adds nothing
-        for _ in range(1 if n == len(x) else repeats):
-            rows = rng.choice(len(x), n, replace=False)
+        for _ in range(1 if m == len(x) else 5):
+            rows = rng.choice(len(x), m, replace=False)
             for k in ks:
-                pred = NearestNeighbor(k).fit(x[rows], y[rows]).predict(vx)
-                errors[k].append(1 - balanced_accuracy_score(vy, pred))
+                labels = NearestNeighbor(k).training(x[rows], y[rows]).classify(x_val)
+                errors[k].append(1 - balanced_accuracy(y_val, labels))
         for k in ks:
             curves[k].append((float(np.mean(errors[k])), float(np.std(errors[k]))))
 
-    # Plot the mean error of each k with a band for the spread
+    # Plot the average error of each k, with a band for the spread over the subsets
     fig, ax = plt.subplots(figsize=(7, 4.8))
     for k, color in ks.items():
         mean, sd = np.array(curves[k]).T
         ax.plot(sizes, mean, color=color, marker="o", lw=2, label=f"k = {k}")
         ax.fill_between(sizes, mean - sd, mean + sd, color=color, alpha=0.15, lw=0)
-    ax.set_xscale("log")
-    ax.set_yscale("log")
-    ax.set_xticks(sizes)
-    ax.xaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
-    ax.xaxis.set_minor_formatter(lambda v, _: "")
+    log_ticks(ax, sizes)
     ax.yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
-    ax.yaxis.set_minor_formatter(lambda v, _: "")
-    ax.set_yticks([0.03, 0.05, 0.1, 0.2])
-    style(ax, "Training rows n (log scale)", "Validation error (1 - balanced accuracy)")
+    style(ax, "Training examples m (log scale)", "Validation error (1 - balanced accuracy)",
+          "Learning curve (band = 1 sd over 5 random subsets)")
     ax.legend(frameon=False)
-    ax.set_title("Learning curve (band = 1 sd over 10 subsamples)")
-    fig.tight_layout()
-    fig.savefig(PLOT_DIR / "learning-curve.png", dpi=200)
-    plt.close(fig)
+    save(fig, "learning-curve.png")
     return dict(sizes=sizes, curves={str(k): v for k, v in curves.items()})
 
 
-def plot_dimension(data, best_k):
-    """Accuracy and distance concentration when only d random features are kept."""
-    x, y, _ = load_split(data, "embedding", "train")
-    vx, vy, _ = load_split(data, "embedding", "validation")
+def plot_dimension(best_k):
+    x, y, _ = load("train")
+    x_val, y_val, _ = load("validation")
     rng = np.random.default_rng(SEED)
-    # Keep only d randomly chosen features, and record the error and the distance ratio
+
+    # For each d, keep d random features, and record the validation error and how far the nearest point is compared to an average point
     dims = [2, 4, 8, 16, 32, 64, 128, 256, 512]
-    repeats = 10
-    err, ratio = [], []
-    # Use 300 validation queries for the distance statistics
-    queries = vx[:300]
+    error, ratio = [], []
     for d in dims:
-        errs, ratios = [], []
-        for _ in range(1 if d == 512 else repeats):
+        errors, ratios = [], []
+        for _ in range(1 if d == 512 else 3):
             cols = rng.permutation(512)[:d]
-            model = NearestNeighbor(best_k).fit(x[:, cols], y)
-            errs.append(1 - balanced_accuracy_score(vy, model.predict(vx[:, cols])))
-            dist = np.sqrt(np.maximum(model.squared_distances(queries[:, cols]), 0))
-            # Compare the nearest distance with the average distance, where a value near 1 means all points look equally far
-            ratios.append(float(np.mean(dist.min(axis=1) / dist.mean(axis=1))))
-        err.append((float(np.mean(errs)), float(np.std(errs))))
+            labels = NearestNeighbor(best_k).training(x[:, cols], y).classify(x_val[:, cols])
+            errors.append(1 - balanced_accuracy(y_val, labels))
+            subset_ratios = []
+            for point in x_val[:300, cols]:
+                distances = np.linalg.norm(x[:, cols] - point, axis=1)
+                subset_ratios.append(distances.min() / distances.mean())
+            ratios.append(float(np.mean(subset_ratios)))
+        error.append((float(np.mean(errors)), float(np.std(errors))))
         ratio.append((float(np.mean(ratios)), float(np.std(ratios))))
 
     # Plot the error on the left and the distance ratio on the right
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.6))
-    for ax, values, color in ((axes[0], err, BLUE), (axes[1], ratio, ORANGE)):
+    for ax, values, color in ((axes[0], error, BLUE), (axes[1], ratio, ORANGE)):
         mean, sd = np.array(values).T
         ax.plot(dims, mean, color=color, marker="o", lw=2)
         ax.fill_between(dims, mean - sd, mean + sd, color=color, alpha=0.15, lw=0)
-        ax.set_xscale("log", base=2)
-        ax.set_xticks(dims)
-        ax.xaxis.set_major_formatter(lambda v, _: f"{v:,.0f}")
-        ax.xaxis.set_minor_formatter(lambda v, _: "")
-    style(axes[0], "Random features kept, d (log scale)", "Validation error (1 - balanced accuracy)")
-    style(axes[1], "Random features kept, d (log scale)", "Nearest distance / average distance")
+        log_ticks(ax, dims)
     axes[0].yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
-    axes[0].set_title(f"Error with k = {best_k} (band = 1 sd over 10 feature subsets)")
-    axes[1].set_title("Nearest point vs a typical point")
-    fig.tight_layout()
-    fig.savefig(PLOT_DIR / "dimension-effect.png", dpi=200)
-    plt.close(fig)
-    return dict(dims=dims, error=err, nearest_over_mean=ratio)
+    style(axes[0], "Random features kept, d (log scale)", "Validation error (1 - balanced accuracy)",
+          f"Error with k = {best_k} (band = 1 sd over 3 feature subsets)")
+    style(axes[1], "Random features kept, d (log scale)", "Nearest distance / average distance",
+          "Nearest point vs a typical point")
+    save(fig, "dimension-effect.png")
+    return dict(dims=dims, error=error, nearest_over_mean=ratio)
 
 
 if __name__ == "__main__":
-    # Read the selected k, then draw every figure and keep its numbers
+    # Read the chosen k from run.py, then draw every figure
     best_k = json.loads((RESULT_DIR / "selected.json").read_text())["k"]
     PLOT_DIR.mkdir(exist_ok=True)
-    numbers = dict(confusion=plot_confusion(DATA_DIR, best_k),
-                   runtime=plot_runtime(DATA_DIR, best_k),
-                   learning_curve=plot_learning_curve(DATA_DIR),
-                   dimension=plot_dimension(DATA_DIR, best_k))
+    plot_error(best_k)
+    plot_voronoi(best_k)
+    numbers = dict(confusion=plot_confusion(),
+                   runtime=plot_runtime(best_k),
+                   learning_curve=plot_learning_curve(),
+                   dimension=plot_dimension(best_k))
+
     # Save the plotted numbers next to the figures so the write-ups can quote them
     (PLOT_DIR / "plot-data.json").write_text(json.dumps(numbers, indent=2) + "\n")

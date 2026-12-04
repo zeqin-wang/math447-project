@@ -47,13 +47,14 @@ models/
     run.py                   tune and evaluate the L2 baseline
     run_comparison.py        compare L1 and L2 regularization
   nearest-neighbor/
-    knn.py
-    run.py                   also saves the plots
+    knn.py                   model, written after Section 19.1 of the textbook
+    run.py                   tune and evaluate (self-contained)
+    plots.py                 draw the figures from run.py's results
     plots/
   neural-network/
     neural.py
     run.py
-evaluation.py                shared loading, tuning and scoring code
+evaluation.py                shared loading, tuning and scoring code (logistic regression and neural network)
 requirements-lock.txt        Python dependencies
 ```
 
@@ -73,13 +74,14 @@ python models/logistic-regression/run.py --validation-only
 python models/neural-network/run.py --validation-only
 ```
 
-Results go to `results/<model>/`, and the kNN plots go to
-`models/nearest-neighbor/plots/`. Once the group has finalized its settings, run the
+Results go to `results/<model>/`. Run `python models/nearest-neighbor/plots.py` after the
+kNN run to draw its figures in `models/nearest-neighbor/plots/`. Once the group has finalized its settings, run the
 same commands without `--validation-only` to evaluate on the test set. Selected
 settings are saved before the test labels are read.
 
-The shared evaluation runs each setting with three random seeds. kNN and logistic regression are
-deterministic, so their accuracy is the same for every seed.
+The shared evaluation runs each setting with three random seeds. Logistic regression is
+deterministic, so its accuracy is the same for every seed. kNN uses its own run.py and has
+no randomness, so it runs each k once.
 
 ### Logistic regression comparison
 

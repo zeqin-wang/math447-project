@@ -1,4 +1,4 @@
-"""Kevin's module. Brute-force k-nearest neighbors with Euclidean distance."""
+"""Kevin's module. The k-NN rule written step by step after Section 19.1 of the textbook."""
 import numpy as np
 
 
@@ -6,31 +6,39 @@ class NearestNeighbor:
     def __init__(self, k):
         self.k = k
 
-    def fit(self, x, y):
-        # Check if k is between 1 and the number of training rows, since kNN has no training step beyond storing the data
-        if not 1 <= self.k <= len(x):
-            raise ValueError("k must be between 1 and the number of training rows")
-        # Store the training data in double precision, along with the squared norm of each training row
-        self.x = np.asarray(x, dtype=np.float64)
-        self.y = np.asarray(y)
-        self.sq_norms = (self.x ** 2).sum(axis=1)
+    # Define the metric (rho) to be the Euclidean distance
+    def metric(self, x, x_i):
+        return np.sqrt(np.sum((x - x_i) ** 2))
+
+    # Memorize the training examples by storing them
+    def training(self, x, y):
+        self.sample_x = np.asarray(x, dtype=np.float64)
+        self.sample_y = np.asarray(y, dtype=np.float64)
+        self.m = len(self.sample_x)
         return self
 
-    def squared_distances(self, queries):
-        # Calculate the squared distance between every query/training pair by expanding ||q - x||^2, skipping the square root since the ranking stays the same
-        q = np.asarray(queries, dtype=np.float64)
-        return (q ** 2).sum(axis=1)[:, None] - 2 * q @ self.x.T + self.sq_norms
+    # Classify a new point x by the majority label among its k nearest neighbors
+    def hypothesis(self, x):
+        # Store the distance from x to every training point
+        distances = []
+        for i in range(self.m):
+            distances.append(self.metric(x, self.sample_x[i]))
+        distances = np.array(distances)
 
-    def predict(self, queries):
-        distances = self.squared_distances(queries)
-        # Find the k nearest training rows of each query without fully sorting the distances
-        nearest = np.argpartition(distances, self.k - 1, axis=1)[:, :self.k]
-        # Predict class 1 if more than half of the k neighbors are in class 1, so an even-k tie goes to class 0
-        return (self.y[nearest].mean(axis=1) > 0.5).astype(int)
+        # Reorder the indices (pi) to sort the distances in ascending order
+        reordering = np.argsort(distances, kind="stable")
 
+        # Collect the labels of the k closest training points
+        nearest_labels = self.sample_y[reordering[:self.k]]
 
-def fit(x_train, y_train, x_val, y_val, config, seed):
-    # Store the training data and record the number of stored rows, ignoring the seed since nothing is random
-    model = NearestNeighbor(config["k"]).fit(x_train, y_train)
-    model.details = {"stored_rows": len(x_train)}
-    return model
+        # Count the number of human (1) and carnivore (0) labels, and return the majority
+        human_labels = np.sum(nearest_labels == 1)
+        carnivore_labels = np.sum(nearest_labels == 0)
+        return int(human_labels > carnivore_labels)
+
+    # Classify a set of new points
+    def classify(self, points):
+        labels = []
+        for x in points:
+            labels.append(self.hypothesis(x))
+        return np.array(labels)
